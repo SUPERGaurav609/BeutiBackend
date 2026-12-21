@@ -1,0 +1,21 @@
+import dotenv from 'dotenv'
+
+dotenv.config()
+
+export const env = {
+  PORT: Number(process.env.PORT) || 5000,
+  NODE_ENV: process.env.NODE_ENV || 'development',
+  MONGO_URI:
+    process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/outline_belle',
+  JWT_SECRET: process.env.JWT_SECRET || 'outline_belle_dev_secret',
+  JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
+  ALLOWED_ORIGINS: [process.env.CLIENT_URL, process.env.ADMIN_URL].filter(
+    Boolean
+  ),
+  ADMIN_SEED: {
+    name: process.env.ADMIN_NAME || 'Outline Belle Admin',
+    email: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
+    password: process.env.ADMIN_PASSWORD || '',
+    phone: process.env.ADMIN_PHONE || '',
+  },
+}
