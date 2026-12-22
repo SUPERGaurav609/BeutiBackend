@@ -6,6 +6,7 @@ import Refund from '../models/Refund.js'
 import User from '../models/User.js'
 import { sendSuccess } from '../utils/apiResponse.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
+import { getCachedStoreData, setCachedStoreData } from '../utils/storeCache.js'
 
 const RANGE_DAYS = {
   '7D': 7,
@@ -16,6 +17,15 @@ const RANGE_DAYS = {
 
 export const getDashboardStats = asyncHandler(async (req, res) => {
   const rangeKey = RANGE_DAYS[req.query.range] ? req.query.range : '30D'
+  const cacheKey = `admin:dashboard:${rangeKey}`
+  const cached = getCachedStoreData(cacheKey)
+  if (cached) {
+    return sendSuccess(res, {
+      message: 'Dashboard data fetched',
+      data: cached,
+    })
+  }
+
   const days = RANGE_DAYS[rangeKey]
   const sinceDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
 
@@ -43,14 +53,15 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
     ]),
     Order.find()
       .sort({ createdAt: -1 })
+      .allowDiskUse(true)
       .limit(5)
       .select('orderNumber customerName amount status createdAt')
       .lean(),
-    Product.find()
-      .sort({ soldCount: -1 })
-      .limit(3)
-      .select('name price soldCount sku')
-      .lean(),
+    Product.aggregate([
+      { $project: { name: 1, price: 1, soldCount: 1, sku: 1 } },
+      { $sort: { soldCount: -1 } },
+      { $limit: 3 },
+    ]),
     Order.aggregate([
       { $match: { createdAt: { $gte: sinceDate } } },
       {
@@ -119,21 +130,25 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
     display: `₹${Number(entry.total).toLocaleString('en-IN')}`,
   }))
 
+  const payload = {
+    range: rangeKey,
+    pendingAlertsCount,
+    kpis: {
+      totalProducts,
+      totalOrders,
+      totalCustomers,
+      totalRevenue,
+    },
+    orderStatus,
+    salesSeries,
+    recentOrders,
+    topProducts,
+  }
+
+  setCachedStoreData(cacheKey, payload, 20 * 1000)
+
   return sendSuccess(res, {
     message: 'Dashboard data fetched',
-    data: {
-      range: rangeKey,
-      pendingAlertsCount,
-      kpis: {
-        totalProducts,
-        totalOrders,
-        totalCustomers,
-        totalRevenue,
-      },
-      orderStatus,
-      salesSeries,
-      recentOrders,
-      topProducts,
-    },
+    data: payload,
   })
 })

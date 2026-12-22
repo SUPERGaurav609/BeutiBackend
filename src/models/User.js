@@ -1,6 +1,32 @@
 import bcrypt from 'bcryptjs'
 import mongoose from 'mongoose'
 
+const addressSchema = new mongoose.Schema(
+  {
+    label: { type: String, trim: true, default: 'Home' },
+    name: { type: String, required: true, trim: true },
+    phone: { type: String, required: true, trim: true },
+    line1: { type: String, required: true, trim: true },
+    city: { type: String, required: true, trim: true },
+    state: { type: String, required: true, trim: true },
+    pincode: { type: String, required: true, trim: true },
+    isDefault: { type: Boolean, default: false },
+  },
+  { _id: true }
+)
+
+const wishlistItemSchema = new mongoose.Schema(
+  {
+    productId: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    size: { type: String, trim: true, default: '' },
+    price: { type: Number, required: true, min: 0 },
+    originalPrice: { type: Number, min: 0, default: 0 },
+    image: { type: String, default: '' },
+  },
+  { _id: false }
+)
+
 const userSchema = new mongoose.Schema(
   {
     name: {
@@ -26,6 +52,24 @@ const userSchema = new mongoose.Schema(
     avatar: {
       type: String,
       default: '',
+    },
+    skinType: {
+      type: String,
+      trim: true,
+      default: 'Combination & Sensitive',
+    },
+    rewardPoints: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    addresses: {
+      type: [addressSchema],
+      default: [],
+    },
+    wishlist: {
+      type: [wishlistItemSchema],
+      default: [],
     },
     password: {
       type: String,
@@ -78,6 +122,10 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
     email: this.email,
     phone: this.phone,
     avatar: this.avatar || '',
+    skinType: this.skinType || 'Combination & Sensitive',
+    rewardPoints: this.rewardPoints || 0,
+    addresses: this.addresses || [],
+    wishlist: this.wishlist || [],
     role: this.role,
     isActive: this.isActive,
     lastLoginAt: this.lastLoginAt,

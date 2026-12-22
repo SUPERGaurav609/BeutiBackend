@@ -4,6 +4,7 @@ import express from 'express'
 import helmet from 'helmet'
 import morgan from 'morgan'
 import { env } from './config/env.js'
+import { gzipCompression } from './middlewares/compressionMiddleware.js'
 import { errorHandler, notFound } from './middlewares/errorMiddleware.js'
 import apiRoutes from './routes/index.js'
 
@@ -23,6 +24,7 @@ app.use(
 )
 app.use(express.json({ limit: '10mb' }))
 app.use(express.urlencoded({ extended: true }))
+app.use(gzipCompression)
 
 if (env.NODE_ENV === 'development') {
   app.use(morgan('dev'))

@@ -1,6 +1,5 @@
-import fs from 'node:fs/promises'
-import path from 'node:path'
 import User from '../models/User.js'
+import { fileToBase64DataUrl } from '../middlewares/uploadMiddleware.js'
 import { sendSuccess } from '../utils/apiResponse.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { signAuthToken } from '../utils/token.js'
@@ -133,11 +132,7 @@ export const updateAdminProfile = asyncHandler(async (req, res) => {
   }
 
   if (req.file) {
-    updates.avatar = `/uploads/avatars/${req.file.filename}`
-    if (req.user.avatar) {
-      const oldRel = req.user.avatar.replace(/^\/+/, '')
-      await fs.unlink(path.resolve(oldRel)).catch(() => {})
-    }
+    updates.avatar = fileToBase64DataUrl(req.file)
   }
 
   const updatedAdmin = await User.findByIdAndUpdate(

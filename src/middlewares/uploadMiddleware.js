@@ -1,24 +1,7 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import multer from 'multer'
 import { createHttpError } from '../utils/httpError.js'
 
-const PRODUCT_UPLOAD_DIR = path.resolve('uploads', 'products')
-const AVATAR_UPLOAD_DIR = path.resolve('uploads', 'avatars')
-fs.mkdirSync(PRODUCT_UPLOAD_DIR, { recursive: true })
-fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true })
-
-const makeStorage = (dir, prefix) =>
-  multer.diskStorage({
-    destination: (req, file, cb) => {
-      cb(null, dir)
-    },
-    filename: (req, file, cb) => {
-      const ext = path.extname(file.originalname).toLowerCase() || '.jpg'
-      const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`
-      cb(null, `${prefix}-${uniqueSuffix}${ext}`)
-    },
-  })
+const storage = multer.memoryStorage()
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
@@ -35,20 +18,38 @@ const fileFilter = (req, file, cb) => {
   }
 }
 
+export function fileToBase64DataUrl(file) {
+  if (!file?.buffer) return ''
+  const mime = file.mimetype || 'image/jpeg'
+  return `data:${mime};base64,${file.buffer.toString('base64')}`
+}
+
 export const uploadProductImages = multer({
-  storage: makeStorage(PRODUCT_UPLOAD_DIR, 'product'),
+  storage,
   fileFilter,
   limits: {
     fileSize: 5 * 1024 * 1024,
+    fieldSize: 25 * 1024 * 1024,
     files: 8,
   },
 }).array('images', 8)
 
 export const uploadAvatar = multer({
-  storage: makeStorage(AVATAR_UPLOAD_DIR, 'avatar'),
+  storage,
   fileFilter,
   limits: {
     fileSize: 3 * 1024 * 1024,
+    fieldSize: 10 * 1024 * 1024,
     files: 1,
   },
 }).single('avatar')
+
+export const uploadCategoryImage = multer({
+  storage,
+  fileFilter,
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+    fieldSize: 10 * 1024 * 1024,
+    files: 1,
+  },
+}).single('image')

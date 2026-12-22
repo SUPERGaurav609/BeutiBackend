@@ -11,8 +11,33 @@ const orderSchema = new mongoose.Schema(
     customerName: { type: String, required: true, trim: true },
     itemsCount: { type: Number, default: 1, min: 1 },
     amount: { type: Number, required: true, min: 0 },
+    shippingFee: { type: Number, default: 0, min: 0 },
+    paymentMethod: { type: String, default: 'Online', trim: true },
     trackingId: { type: String, default: '', trim: true },
     courier: { type: String, default: 'Pending Assign', trim: true },
+    address: {
+      name: { type: String, default: '', trim: true },
+      line: { type: String, default: '', trim: true },
+      city: { type: String, default: '', trim: true },
+      phone: { type: String, default: '', trim: true },
+    },
+    items: [
+      {
+        productId: { type: String, default: '' },
+        name: { type: String, default: '' },
+        size: { type: String, default: '' },
+        qty: { type: Number, default: 1, min: 1 },
+        price: { type: Number, default: 0, min: 0 },
+        image: { type: String, default: '' },
+      },
+    ],
+    timeline: [
+      {
+        label: { type: String, default: '' },
+        date: { type: String, default: '' },
+        done: { type: Boolean, default: false },
+      },
+    ],
     status: {
       type: String,
       enum: [

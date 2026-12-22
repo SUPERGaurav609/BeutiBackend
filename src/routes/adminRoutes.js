@@ -7,6 +7,7 @@ import {
   deleteProduct,
   deleteSubCategory,
   getCategories,
+  getProductById,
   getProducts,
   getSubCategories,
   updateCategory,
@@ -36,7 +37,10 @@ import {
   updateRefundStatus,
 } from '../controllers/operationsController.js'
 import { adminOnly, protect } from '../middlewares/authMiddleware.js'
-import { uploadProductImages } from '../middlewares/uploadMiddleware.js'
+import {
+  uploadCategoryImage,
+  uploadProductImages,
+} from '../middlewares/uploadMiddleware.js'
 
 const router = Router()
 
@@ -45,8 +49,8 @@ router.use(protect, adminOnly)
 router.get('/dashboard', getDashboardStats)
 
 router.get('/categories', getCategories)
-router.post('/categories', createCategory)
-router.patch('/categories/:id', updateCategory)
+router.post('/categories', uploadCategoryImage, createCategory)
+router.patch('/categories/:id', uploadCategoryImage, updateCategory)
 router.delete('/categories/:id', deleteCategory)
 
 router.get('/sub-categories', getSubCategories)
@@ -55,6 +59,7 @@ router.patch('/sub-categories/:id', updateSubCategory)
 router.delete('/sub-categories/:id', deleteSubCategory)
 
 router.get('/products', getProducts)
+router.get('/products/:id', getProductById)
 router.post('/products', uploadProductImages, createProduct)
 router.patch('/products/:id', uploadProductImages, updateProduct)
 router.delete('/products/:id', deleteProduct)

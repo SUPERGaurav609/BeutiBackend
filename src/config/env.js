@@ -9,9 +9,17 @@ export const env = {
     process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/outline_belle',
   JWT_SECRET: process.env.JWT_SECRET || 'outline_belle_dev_secret',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
-  ALLOWED_ORIGINS: [process.env.CLIENT_URL, process.env.ADMIN_URL].filter(
-    Boolean
-  ),
+  ALLOWED_ORIGINS: [
+    process.env.CLIENT_URL,
+    process.env.ADMIN_URL,
+    process.env.ALLOWED_ORIGINS,
+    'https://beuti-website.vercel.app',
+    'https://beuti-admin-panel.vercel.app',
+  ]
+    .filter(Boolean)
+    .flatMap((v) => v.split(','))
+    .map((v) => v.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
   ADMIN_SEED: {
     name: process.env.ADMIN_NAME || 'Outline Belle Admin',
     email: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),

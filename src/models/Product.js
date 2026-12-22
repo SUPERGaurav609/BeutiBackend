@@ -36,10 +36,16 @@ const productSchema = new mongoose.Schema(
     isDermatologicallyTested: { type: Boolean, default: true },
     isParabenFree: { type: Boolean, default: true },
     isCrueltyFree: { type: Boolean, default: true },
+    isBestSeller: { type: Boolean, default: false, index: true },
+    shippingType: { type: String, enum: ['free', 'paid'], default: 'free' },
+    shippingCharge: { type: Number, default: 0, min: 0 },
     images: { type: [String], default: [] },
     status: { type: String, enum: ['Active', 'Inactive'], default: 'Active' },
   },
   { timestamps: true, versionKey: false }
 )
+
+productSchema.index({ createdAt: -1 })
+productSchema.index({ status: 1, isBestSeller: 1, createdAt: -1 })
 
 export default mongoose.model('Product', productSchema)

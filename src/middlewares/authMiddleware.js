@@ -3,6 +3,17 @@ import { env } from '../config/env.js'
 import User from '../models/User.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 
+const AUTH_CACHE_TTL_MS = 30 * 1000
+const authUserCache = new Map()
+
+export function invalidateAuthCache(userId) {
+  if (userId) {
+    authUserCache.delete(String(userId))
+  } else {
+    authUserCache.clear()
+  }
+}
+
 export const protect = asyncHandler(async (req, res, next) => {
   const authHeader = req.headers.authorization || ''
   const token = authHeader.startsWith('Bearer ')
@@ -24,9 +35,22 @@ export const protect = asyncHandler(async (req, res, next) => {
     throw err
   }
 
-  const user = await User.findById(decoded.id)
-    .select('_id name email phone avatar role isActive passwordChangedAt lastLoginAt createdAt')
-    .lean()
+  const cacheKey = String(decoded.id)
+  const cachedEntry = authUserCache.get(cacheKey)
+  let user =
+    cachedEntry && Date.now() < cachedEntry.expiresAt ? cachedEntry.user : null
+
+  if (!user) {
+    user = await User.findById(decoded.id)
+      .select('_id name email phone avatar role isActive passwordChangedAt lastLoginAt createdAt')
+      .lean()
+    if (user) {
+      authUserCache.set(cacheKey, {
+        user,
+        expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
+      })
+    }
+  }
 
   if (!user || !user.isActive) {
     const err = new Error('Unauthorized: account is inactive or no longer exists')
@@ -52,6 +76,15 @@ export const protect = asyncHandler(async (req, res, next) => {
 export function adminOnly(req, res, next) {
   if (req.user?.role !== 'admin') {
     const err = new Error('Forbidden: admin access required')
+    err.statusCode = 403
+    return next(err)
+  }
+  return next()
+}
+
+export function customerOnly(req, res, next) {
+  if (req.user?.role !== 'customer') {
+    const err = new Error('Forbidden: customer account required')
     err.statusCode = 403
     return next(err)
   }

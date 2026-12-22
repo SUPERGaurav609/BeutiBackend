@@ -1,11 +1,17 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { fileToBase64DataUrl } from '../middlewares/uploadMiddleware.js'
 import Category from '../models/Category.js'
 import Product from '../models/Product.js'
 import SubCategory from '../models/SubCategory.js'
 import { sendSuccess } from '../utils/apiResponse.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { createHttpError } from '../utils/httpError.js'
+import {
+  getCachedStoreData,
+  invalidateStoreCache,
+  setCachedStoreData,
+} from '../utils/storeCache.js'
 
 const parseListField = (value) => {
   if (Array.isArray(value)) {
@@ -14,6 +20,31 @@ const parseListField = (value) => {
   if (typeof value === 'string') {
     return value
       .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+  }
+  return []
+}
+
+const parseImageListField = (value) => {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item).trim()).filter(Boolean)
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return []
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (Array.isArray(parsed)) {
+          return parsed.map((item) => String(item).trim()).filter(Boolean)
+        }
+      } catch {
+        // Fallback to delimiter split below
+      }
+    }
+    return trimmed
+      .split(/,(?=data:|\/uploads\/|https?:\/\/)/i)
       .map((item) => item.trim())
       .filter(Boolean)
   }
@@ -36,8 +67,13 @@ const toSlug = (text) =>
 
 /* ─── Categories ──────────────────────────────────────────────────────────── */
 export const getCategories = asyncHandler(async (req, res) => {
+  const cached = getCachedStoreData('admin:categories')
+  if (cached) {
+    return sendSuccess(res, { data: cached })
+  }
+
   const [categories, productCounts] = await Promise.all([
-    Category.find().sort({ createdAt: -1 }).lean(),
+    Category.find().sort({ createdAt: -1 }).allowDiskUse(true).lean(),
     Product.aggregate([{ $group: { _id: '$category', count: { $sum: 1 } } }]),
   ])
 
@@ -51,6 +87,7 @@ export const getCategories = asyncHandler(async (req, res) => {
     productCount: countMap[cat._id.toString()] || 0,
   }))
 
+  setCachedStoreData('admin:categories', data)
   return sendSuccess(res, { data })
 })
 
@@ -62,11 +99,19 @@ export const createCategory = asyncHandler(async (req, res) => {
   const exists = await Category.exists({ $or: [{ name: name.trim() }, { slug }] })
   if (exists) throw createHttpError('Category already exists', 409)
 
+  const image = req.file
+    ? fileToBase64DataUrl(req.file)
+    : typeof req.body.image === 'string'
+      ? req.body.image.trim()
+      : ''
+
   const category = await Category.create({
     name: name.trim(),
     slug,
+    image,
     status,
   })
+  invalidateStoreCache()
 
   return sendSuccess(res, {
     statusCode: 201,
@@ -83,12 +128,18 @@ export const updateCategory = asyncHandler(async (req, res) => {
     updates.slug = toSlug(req.body.name)
   }
   if (req.body.status) updates.status = req.body.status
+  if (req.file) {
+    updates.image = fileToBase64DataUrl(req.file)
+  } else if (typeof req.body.image === 'string') {
+    updates.image = req.body.image.trim()
+  }
 
   const category = await Category.findByIdAndUpdate(id, updates, {
     new: true,
     runValidators: true,
   }).lean()
   if (!category) throw createHttpError('Category not found', 404)
+  invalidateStoreCache()
 
   return sendSuccess(res, { message: 'Category updated', data: category })
 })
@@ -96,6 +147,7 @@ export const updateCategory = asyncHandler(async (req, res) => {
 export const deleteCategory = asyncHandler(async (req, res) => {
   const deleted = await Category.findByIdAndDelete(req.params.id).lean()
   if (!deleted) throw createHttpError('Category not found', 404)
+  invalidateStoreCache()
   return sendSuccess(res, { message: 'Category deleted' })
 })
 
@@ -183,12 +235,27 @@ export const deleteSubCategory = asyncHandler(async (req, res) => {
 
 /* ─── Products & Pricing ──────────────────────────────────────────────────── */
 export const getProducts = asyncHandler(async (req, res) => {
-  const products = await Product.find()
+  const cached = getCachedStoreData('admin:products')
+  if (cached) {
+    return sendSuccess(res, { data: cached })
+  }
+
+  const products = await Product.find({}, { images: { $slice: 1 } })
     .populate('category', 'name')
     .sort({ createdAt: -1 })
+    .allowDiskUse(true)
     .lean()
 
+  setCachedStoreData('admin:products', products)
   return sendSuccess(res, { data: products })
+})
+
+export const getProductById = asyncHandler(async (req, res) => {
+  const product = await Product.findById(req.params.id)
+    .populate('category', 'name')
+    .lean()
+  if (!product) throw createHttpError('Product not found', 404)
+  return sendSuccess(res, { data: product })
 })
 
 export const createProduct = asyncHandler(async (req, res) => {
@@ -210,6 +277,9 @@ export const createProduct = asyncHandler(async (req, res) => {
     isDermatologicallyTested,
     isParabenFree,
     isCrueltyFree,
+    isBestSeller,
+    shippingType = 'free',
+    shippingCharge = 0,
     status = 'Active',
   } = req.body
 
@@ -219,15 +289,12 @@ export const createProduct = asyncHandler(async (req, res) => {
 
   const uploadedFiles = req.files || []
   if (uploadedFiles.length < 5) {
-    await Promise.all(
-      uploadedFiles.map((file) => fs.unlink(file.path).catch(() => {}))
-    )
     throw createHttpError('Please upload at least 5 product images', 400)
   }
 
-  const images = uploadedFiles.map(
-    (file) => `/uploads/products/${file.filename}`
-  )
+  const images = uploadedFiles
+    .map((file) => fileToBase64DataUrl(file))
+    .filter(Boolean)
 
   const count = await Product.countDocuments()
   const sku = `OB-SKN-${101 + count + Math.floor(Math.random() * 90)}`
@@ -251,6 +318,10 @@ export const createProduct = asyncHandler(async (req, res) => {
     isDermatologicallyTested: toBoolean(isDermatologicallyTested, true),
     isParabenFree: toBoolean(isParabenFree, true),
     isCrueltyFree: toBoolean(isCrueltyFree, true),
+    isBestSeller: toBoolean(isBestSeller, false),
+    shippingType: shippingType === 'paid' ? 'paid' : 'free',
+    shippingCharge:
+      shippingType === 'paid' ? Math.max(0, Number(shippingCharge) || 0) : 0,
     images,
     status,
   })
@@ -258,6 +329,7 @@ export const createProduct = asyncHandler(async (req, res) => {
   const populated = await Product.findById(created._id)
     .populate('category', 'name')
     .lean()
+  invalidateStoreCache()
 
   return sendSuccess(res, {
     statusCode: 201,
@@ -296,29 +368,41 @@ export const updateProduct = asyncHandler(async (req, res) => {
   if (req.body.isCrueltyFree !== undefined) {
     updates.isCrueltyFree = toBoolean(req.body.isCrueltyFree, true)
   }
+  if (req.body.isBestSeller !== undefined) {
+    updates.isBestSeller = toBoolean(req.body.isBestSeller, false)
+  }
+  if (req.body.shippingType !== undefined) {
+    const nextShippingType = req.body.shippingType === 'paid' ? 'paid' : 'free'
+    updates.shippingType = nextShippingType
+    updates.shippingCharge =
+      nextShippingType === 'paid'
+        ? Math.max(0, Number(req.body.shippingCharge ?? existing.shippingCharge) || 0)
+        : 0
+  } else if (req.body.shippingCharge !== undefined) {
+    updates.shippingCharge = Math.max(0, Number(req.body.shippingCharge) || 0)
+  }
   if (req.body.status) updates.status = req.body.status
 
   if (req.body.existingImages !== undefined || (req.files && req.files.length > 0)) {
-    const keptImages = parseListField(req.body.existingImages)
-    const newImages = (req.files || []).map(
-      (file) => `/uploads/products/${file.filename}`
-    )
+    const keptImages = parseImageListField(req.body.existingImages)
+    const newImages = (req.files || [])
+      .map((file) => fileToBase64DataUrl(file))
+      .filter(Boolean)
     const combinedImages = [...keptImages, ...newImages]
     if (combinedImages.length < 5) {
-      await Promise.all(
-        (req.files || []).map((file) => fs.unlink(file.path).catch(() => {}))
-      )
       throw createHttpError('Product must have at least 5 images', 400)
     }
 
-    const removedImages = (existing.images || []).filter(
-      (img) => !keptImages.includes(img)
+    const removedLegacyImages = (existing.images || []).filter(
+      (img) => img.startsWith('/uploads/') && !keptImages.includes(img)
     )
-    await Promise.all(
-      removedImages.map((imgPath) =>
-        fs.unlink(path.resolve(imgPath.replace(/^\/+/, ''))).catch(() => {})
+    if (removedLegacyImages.length > 0) {
+      await Promise.all(
+        removedLegacyImages.map((imgPath) =>
+          fs.unlink(path.resolve(imgPath.replace(/^\/+/, ''))).catch(() => {})
+        )
       )
-    )
+    }
     updates.images = combinedImages
   }
 
@@ -328,6 +412,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
   })
     .populate('category', 'name')
     .lean()
+  invalidateStoreCache()
 
   return sendSuccess(res, { message: 'Product updated', data: updated })
 })
@@ -337,13 +422,144 @@ export const deleteProduct = asyncHandler(async (req, res) => {
   if (!deleted) throw createHttpError('Product not found', 404)
 
   if (Array.isArray(deleted.images) && deleted.images.length > 0) {
-    await Promise.all(
-      deleted.images.map((imgPath) => {
-        const cleanRel = imgPath.replace(/^\/+/, '')
-        return fs.unlink(path.resolve(cleanRel)).catch(() => {})
-      })
-    )
+    const legacyPaths = deleted.images.filter((img) => img.startsWith('/uploads/'))
+    if (legacyPaths.length > 0) {
+      await Promise.all(
+        legacyPaths.map((imgPath) => {
+          const cleanRel = imgPath.replace(/^\/+/, '')
+          return fs.unlink(path.resolve(cleanRel)).catch(() => {})
+        })
+      )
+    }
   }
+  invalidateStoreCache()
 
   return sendSuccess(res, { message: 'Product deleted' })
+})
+
+/* ─── Public Storefront APIs (Website) ────────────────────────────────────── */
+export const getPublicCategories = asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+  const cached = getCachedStoreData('store:categories')
+  if (cached) {
+    return sendSuccess(res, { data: cached })
+  }
+
+  const [categories, subCategories, productCounts] = await Promise.all([
+    Category.find({ status: 'Active' }).sort({ createdAt: 1 }).allowDiskUse(true).lean(),
+    SubCategory.find({ status: 'Active' }).sort({ createdAt: 1 }).lean(),
+    Product.aggregate([
+      { $match: { status: 'Active' } },
+      { $group: { _id: '$category', count: { $sum: 1 } } },
+    ]),
+  ])
+
+  const countMap = productCounts.reduce((acc, row) => {
+    if (row._id) acc[row._id.toString()] = row.count
+    return acc
+  }, {})
+
+  const subMap = subCategories.reduce((acc, sub) => {
+    const catId = sub.category?.toString()
+    if (!catId) return acc
+    if (!acc[catId]) acc[catId] = []
+    acc[catId].push(sub.name)
+    return acc
+  }, {})
+
+  const data = categories.map((cat) => ({
+    ...cat,
+    productCount: countMap[cat._id.toString()] || 0,
+    subCategories: subMap[cat._id.toString()] || [],
+  }))
+
+  setCachedStoreData('store:categories', data)
+  return sendSuccess(res, { data })
+})
+
+export const getPublicProducts = asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+  const categoryParam = String(req.query.category || 'all').trim().toLowerCase()
+  const bestSellerParam = req.query.bestSeller === 'true' ? '1' : '0'
+  const limitParam = Math.min(Math.max(Number(req.query.limit) || 0, 0), 100)
+  const cacheKey = `store:products:${categoryParam}:${bestSellerParam}:${limitParam}`
+
+  const cached = getCachedStoreData(cacheKey)
+  if (cached) {
+    return sendSuccess(res, { data: cached })
+  }
+
+  const filter = { status: 'Active' }
+
+  if (bestSellerParam === '1') {
+    filter.isBestSeller = true
+  }
+
+  if (categoryParam && categoryParam !== 'all') {
+    const cat = await Category.findOne({
+      slug: categoryParam,
+      status: 'Active',
+    })
+      .select('_id')
+      .lean()
+    if (!cat) {
+      setCachedStoreData(cacheKey, [])
+      return sendSuccess(res, { data: [] })
+    }
+    filter.category = cat._id
+  }
+
+  const query = Product.find(filter, { images: { $slice: 1 } })
+    .populate('category', 'name slug')
+    .sort({ createdAt: -1 })
+    .allowDiskUse(true)
+
+  if (limitParam > 0) {
+    query.limit(limitParam)
+  }
+
+  const products = await query.lean()
+  setCachedStoreData(cacheKey, products)
+
+  return sendSuccess(res, { data: products })
+})
+
+export const getPublicProductById = asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+  const { id } = req.params
+  const cacheKey = `store:product:${id}`
+  const cached = getCachedStoreData(cacheKey)
+  if (cached) {
+    return sendSuccess(res, { data: cached })
+  }
+
+  const isObjectId = /^[0-9a-fA-F]{24}$/.test(id)
+
+  const product = await Product.findOne(
+    isObjectId ? { _id: id, status: 'Active' } : { sku: id, status: 'Active' }
+  )
+    .populate('category', 'name slug')
+    .lean()
+
+  if (!product) {
+    throw createHttpError('Product not found', 404)
+  }
+
+  const related = await Product.find(
+    {
+      status: 'Active',
+      _id: { $ne: product._id },
+    },
+    { images: { $slice: 1 } }
+  )
+    .populate('category', 'name slug')
+    .sort({ createdAt: -1 })
+    .allowDiskUse(true)
+    .limit(4)
+    .lean()
+
+  const payload = { product, related }
+  setCachedStoreData(cacheKey, payload)
+
+  return sendSuccess(res, { data: payload })
 })
