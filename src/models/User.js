@@ -83,6 +83,12 @@ const userSchema = new mongoose.Schema(
       default: 'customer',
       index: true,
     },
+    source: {
+      type: String,
+      enum: ['web', 'app'],
+      default: 'web',
+      index: true,
+    },
     isActive: {
       type: Boolean,
       default: true,
@@ -127,6 +133,7 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
     addresses: this.addresses || [],
     wishlist: this.wishlist || [],
     role: this.role,
+    source: this.source || 'web',
     isActive: this.isActive,
     lastLoginAt: this.lastLoginAt,
     createdAt: this.createdAt,

@@ -16,6 +16,15 @@ function createHttpError(message, statusCode) {
   return err
 }
 
+function resolveClientSource(req) {
+  const raw = String(
+    req.body?.source || req.headers['x-client-platform'] || ''
+  )
+    .trim()
+    .toLowerCase()
+  return raw === 'app' ? 'app' : 'web'
+}
+
 export const registerCustomer = asyncHandler(async (req, res) => {
   const { name, email, password, phone = '' } = req.body
 
@@ -39,6 +48,7 @@ export const registerCustomer = asyncHandler(async (req, res) => {
     phone: phone.trim(),
     password,
     role: 'customer',
+    source: resolveClientSource(req),
     lastLoginAt: new Date(),
   })
 
@@ -80,9 +90,15 @@ export const loginCustomer = asyncHandler(async (req, res) => {
   }
 
   customer.lastLoginAt = new Date()
+  const source = resolveClientSource(req)
+  const updateFields = { lastLoginAt: customer.lastLoginAt }
+  if (!customer.source || source === 'app') {
+    customer.source = source
+    updateFields.source = source
+  }
   await User.updateOne(
     { _id: customer._id },
-    { $set: { lastLoginAt: customer.lastLoginAt } }
+    { $set: updateFields }
   )
 
   const token = signAuthToken(customer)

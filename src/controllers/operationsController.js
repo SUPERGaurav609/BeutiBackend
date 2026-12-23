@@ -240,7 +240,7 @@ export const getPayments = asyncHandler(async (req, res) => {
 export const getCustomers = asyncHandler(async (req, res) => {
   const [customers, orderStats] = await Promise.all([
     User.find({ role: 'customer' })
-      .select('name email phone isActive createdAt')
+      .select('name email phone source isActive createdAt')
       .sort({ createdAt: -1 })
       .lean(),
     Order.aggregate([
@@ -261,6 +261,7 @@ export const getCustomers = asyncHandler(async (req, res) => {
 
   const data = customers.map((user) => ({
     ...user,
+    source: user.source || 'web',
     status: user.isActive ? 'Active' : 'Blocked',
     ordersCount: statsMap[user.name]?.ordersCount || 0,
     totalSpent: statsMap[user.name]?.totalSpent || 0,
