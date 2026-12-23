@@ -1,4 +1,6 @@
+import crypto from 'crypto'
 import mongoose from 'mongoose'
+import { env } from '../config/env.js'
 import Order from '../models/Order.js'
 import Payment from '../models/Payment.js'
 import Product from '../models/Product.js'
@@ -627,34 +629,13 @@ export const removeCustomerWishlist = asyncHandler(async (req, res) => {
   })
 })
 
-export const placeCustomerOrder = asyncHandler(async (req, res) => {
-  const {
-    items = [],
-    address = {},
-    deliveryMethod = 'standard',
-    paymentMethod = 'UPI',
-    couponCode = '',
-    saveAddress = false,
-  } = req.body
-
+async function resolveCartPricing({ items = [], deliveryMethod = 'standard', couponCode = '' }) {
   if (!Array.isArray(items) || items.length === 0) {
     throw createHttpError('Your cart is empty', 400)
   }
 
-  const shippingName = String(address.name || '').trim()
-  const shippingPhone = String(address.phone || '').trim()
-  const shippingLine = String(address.line || '').trim()
-  const shippingCity = String(address.city || '').trim()
-  const shippingState = String(address.state || '').trim()
-  const shippingPincode = String(address.pincode || '').trim()
-
-  if (!shippingName || !shippingPhone || !shippingLine || !shippingCity) {
-    throw createHttpError('Complete shipping name, phone, address, and city are required', 400)
-  }
-
-  const [customer, ...fetchedProducts] = await Promise.all([
-    User.findById(req.user._id).select('name email phone addresses').lean(),
-    ...items.map(async (rawItem) => {
+  const fetchedProducts = await Promise.all(
+    items.map(async (rawItem) => {
       const rawId = String(rawItem.productId || rawItem._id || rawItem.id || '').trim()
       if (!rawId && !rawItem.name) return null
       const projection = {
@@ -679,14 +660,9 @@ export const placeCustomerOrder = asyncHandler(async (req, res) => {
         return Product.findOne({ name: String(rawItem.name).trim(), status: 'Active' }, projection).lean()
       }
       return null
-    }),
-  ])
+    })
+  )
 
-  if (!customer) {
-    throw createHttpError('Customer not found', 404)
-  }
-
-  // Validate products and stock
   const resolvedItems = []
   let subtotal = 0
   let totalQty = 0
@@ -728,7 +704,6 @@ export const placeCustomerOrder = asyncHandler(async (req, res) => {
     })
   }
 
-  // Validate optional coupon
   let discountAmount = 0
   let appliedCouponDoc = null
   if (couponCode && String(couponCode).trim()) {
@@ -748,6 +723,135 @@ export const placeCustomerOrder = asyncHandler(async (req, res) => {
   const shippingFee =
     deliveryMethod === 'express' ? Math.max(149, baseShipping) : baseShipping
   const totalAmount = Math.max(0, subtotal - discountAmount + shippingFee)
+
+  return {
+    resolvedItems,
+    subtotal,
+    totalQty,
+    discountAmount,
+    appliedCouponDoc,
+    shippingFee,
+    totalAmount,
+  }
+}
+
+export const createRazorpayOrder = asyncHandler(async (req, res) => {
+  const { items = [], deliveryMethod = 'standard', couponCode = '' } = req.body
+
+  if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) {
+    throw createHttpError('Razorpay credentials are not configured on the server', 500)
+  }
+
+  const { totalAmount } = await resolveCartPricing({
+    items,
+    deliveryMethod,
+    couponCode,
+  })
+
+  if (totalAmount <= 0) {
+    throw createHttpError('Order total must be greater than ₹0 for online payment', 400)
+  }
+
+  const authHeader = Buffer.from(
+    `${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`
+  ).toString('base64')
+
+  const rzpResponse = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${authHeader}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      amount: Math.round(totalAmount * 100),
+      currency: 'INR',
+      receipt: `OB-${Date.now()}`,
+    }),
+  })
+
+  const rzpData = await rzpResponse.json().catch(() => ({}))
+  if (!rzpResponse.ok || !rzpData?.id) {
+    throw createHttpError(
+      rzpData?.error?.description || 'Failed to initiate Razorpay payment order',
+      502
+    )
+  }
+
+  return sendSuccess(res, {
+    message: 'Razorpay order created',
+    data: {
+      keyId: env.RAZORPAY_KEY_ID,
+      orderId: rzpData.id,
+      amount: rzpData.amount,
+      currency: rzpData.currency || 'INR',
+      totalAmount,
+    },
+  })
+})
+
+export const placeCustomerOrder = asyncHandler(async (req, res) => {
+  const {
+    items = [],
+    address = {},
+    deliveryMethod = 'standard',
+    paymentMethod = 'UPI',
+    couponCode = '',
+    saveAddress = false,
+    razorpayPayment = null,
+  } = req.body
+
+  const shippingName = String(address.name || '').trim()
+  const shippingPhone = String(address.phone || '').trim()
+  const shippingLine = String(address.line || '').trim()
+  const shippingCity = String(address.city || '').trim()
+  const shippingState = String(address.state || '').trim()
+  const shippingPincode = String(address.pincode || '').trim()
+
+  if (!shippingName || !shippingPhone || !shippingLine || !shippingCity) {
+    throw createHttpError('Complete shipping name, phone, address, and city are required', 400)
+  }
+
+  const isOnlinePayment = String(paymentMethod).toUpperCase() !== 'COD'
+  let verifiedPaymentId = ''
+  if (isOnlinePayment) {
+    const rzpOrderId = String(razorpayPayment?.razorpay_order_id || '').trim()
+    const rzpPaymentId = String(razorpayPayment?.razorpay_payment_id || '').trim()
+    const rzpSignature = String(razorpayPayment?.razorpay_signature || '').trim()
+
+    if (!rzpOrderId || !rzpPaymentId || !rzpSignature) {
+      throw createHttpError('Razorpay payment verification details are required', 400)
+    }
+    if (!env.RAZORPAY_KEY_SECRET) {
+      throw createHttpError('Razorpay secret is not configured on the server', 500)
+    }
+
+    const expectedSig = crypto
+      .createHmac('sha256', env.RAZORPAY_KEY_SECRET)
+      .update(`${rzpOrderId}|${rzpPaymentId}`)
+      .digest('hex')
+
+    if (expectedSig !== rzpSignature) {
+      throw createHttpError('Razorpay payment signature verification failed', 400)
+    }
+    verifiedPaymentId = rzpPaymentId
+  }
+
+  const [customer, pricing] = await Promise.all([
+    User.findById(req.user._id).select('name email phone addresses').lean(),
+    resolveCartPricing({ items, deliveryMethod, couponCode }),
+  ])
+
+  if (!customer) {
+    throw createHttpError('Customer not found', 404)
+  }
+
+  const {
+    resolvedItems,
+    totalQty,
+    appliedCouponDoc,
+    shippingFee,
+    totalAmount,
+  } = pricing
 
   const now = new Date()
   const formattedDate = now.toLocaleDateString('en-IN', {
@@ -850,7 +954,9 @@ export const placeCustomerOrder = asyncHandler(async (req, res) => {
 
   const [payment] = await Promise.all([
     Payment.create({
-      txnId: `TXN-${Date.now().toString().slice(-6)}-${randomSuffix}`,
+      txnId:
+          verifiedPaymentId ||
+          `TXN-${Date.now().toString().slice(-6)}-${randomSuffix}`,
       order: order._id,
       orderNumber: order.orderNumber,
       customerName: order.customerName,

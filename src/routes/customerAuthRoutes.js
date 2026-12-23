@@ -3,6 +3,7 @@ import {
   addCustomerAddress,
   addCustomerWishlist,
   changeCustomerPassword,
+  createRazorpayOrder,
   deleteCustomerAddress,
   getCustomerOrders,
   getCustomerProfile,
@@ -28,6 +29,7 @@ router.put('/change-password', protect, customerOnly, changeCustomerPassword)
 
 router.get('/orders', protect, customerOnly, getCustomerOrders)
 router.post('/orders', protect, customerOnly, placeCustomerOrder)
+router.post('/razorpay/order', protect, customerOnly, createRazorpayOrder)
 router.post('/orders/:orderNumber/request', protect, customerOnly, requestCustomerOrderAction)
 
 router.post('/addresses', protect, customerOnly, addCustomerAddress)

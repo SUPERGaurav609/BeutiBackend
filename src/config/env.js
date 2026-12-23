@@ -26,4 +26,6 @@ export const env = {
     password: process.env.ADMIN_PASSWORD || '',
     phone: process.env.ADMIN_PHONE || '',
   },
+  RAZORPAY_KEY_ID: (process.env.RAZORPAY_KEY_ID || '').trim(),
+  RAZORPAY_KEY_SECRET: (process.env.RAZORPAY_KEY_SECRET || '').trim(),
 }
