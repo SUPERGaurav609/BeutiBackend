@@ -120,6 +120,12 @@ export const getCustomerProfile = asyncHandler(async (req, res) => {
     throw createHttpError('Customer not found', 404)
   }
 
+  let dirty = false
+  if (resolveClientSource(req) === 'app' && customer.source !== 'app') {
+    customer.source = 'app'
+    dirty = true
+  }
+
   // Auto-sync address from latest placed order if customer has no saved addresses yet
   if (customer.addresses.length === 0) {
     const latestOrder = await Order.findOne({ customer: customer._id })
@@ -146,8 +152,12 @@ export const getCustomerProfile = asyncHandler(async (req, res) => {
         pincode,
         isDefault: true,
       })
-      await customer.save()
+      dirty = true
     }
+  }
+
+  if (dirty) {
+    await customer.save()
   }
 
   return sendSuccess(res, {
