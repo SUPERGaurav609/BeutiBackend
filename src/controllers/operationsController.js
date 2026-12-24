@@ -7,6 +7,7 @@ import User from '../models/User.js'
 import { sendSuccess } from '../utils/apiResponse.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { createHttpError } from '../utils/httpError.js'
+import { notifyUser } from '../utils/notificationService.js'
 import { invalidateStoreCache } from '../utils/storeCache.js'
 
 /* ─── Orders & Tracking ───────────────────────────────────────────────────── */
@@ -171,6 +172,16 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
   }
 
   invalidateStoreCache()
+
+  if (status && existingOrder.customer) {
+    notifyUser({
+      userId: existingOrder.customer,
+      title: `Order ${existingOrder.orderNumber} • ${status}`,
+      body: `Your order status is now "${status}".${existingOrder.trackingId ? ` Tracking: ${existingOrder.trackingId}` : ''}`,
+      type: 'order',
+      data: { orderNumber: existingOrder.orderNumber, status },
+    }).catch(() => {})
+  }
 
   return sendSuccess(res, { message: 'Order updated', data: existingOrder.toObject() })
 })
@@ -430,6 +441,16 @@ export const updateRefundStatus = asyncHandler(async (req, res) => {
   }
 
   invalidateStoreCache()
+
+  if (updated.customer) {
+    notifyUser({
+      userId: updated.customer,
+      title: `${updated.type || 'Refund'} ${status} • ${updated.orderNumber}`,
+      body: `Your ${String(updated.type || 'refund').toLowerCase()} request of ₹${Number(updated.amount || 0)} is ${status}.`,
+      type: 'order',
+      data: { orderNumber: updated.orderNumber, refundStatus: status },
+    }).catch(() => {})
+  }
 
   return sendSuccess(res, { message: 'Refund request updated', data: updated })
 })

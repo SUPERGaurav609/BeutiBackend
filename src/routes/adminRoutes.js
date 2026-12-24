@@ -36,6 +36,10 @@ import {
   updateOrderStatus,
   updateRefundStatus,
 } from '../controllers/operationsController.js'
+import {
+  getAdminNotifications,
+  sendAdminNotification,
+} from '../controllers/notificationController.js'
 import { adminOnly, protect } from '../middlewares/authMiddleware.js'
 import {
   uploadCategoryImage,
@@ -87,5 +91,8 @@ router.patch('/complaints/:id/status', updateComplaintStatus)
 
 router.get('/refunds', getRefunds)
 router.patch('/refunds/:id/status', updateRefundStatus)
+
+router.get('/notifications', getAdminNotifications)
+router.post('/notifications/send', sendAdminNotification)
 
 export default router

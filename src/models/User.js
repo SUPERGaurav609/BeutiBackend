@@ -97,6 +97,16 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    fcmTokens: {
+      type: [
+        {
+          token: { type: String, required: true, trim: true },
+          platform: { type: String, enum: ['android', 'ios', 'web'], default: 'android' },
+          updatedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
     passwordChangedAt: {
       type: Date,
       default: null,

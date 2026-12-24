@@ -28,4 +28,7 @@ export const env = {
   },
   RAZORPAY_KEY_ID: (process.env.RAZORPAY_KEY_ID || '').trim(),
   RAZORPAY_KEY_SECRET: (process.env.RAZORPAY_KEY_SECRET || '').trim(),
+  FIREBASE_PROJECT_ID: (process.env.FIREBASE_PROJECT_ID || '').trim(),
+  FIREBASE_CLIENT_EMAIL: (process.env.FIREBASE_CLIENT_EMAIL || '').trim(),
+  FIREBASE_PRIVATE_KEY: (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
 }

@@ -18,6 +18,13 @@ import {
   updateCustomerProfile,
   verifyCustomerOtp,
 } from '../controllers/customerAuthController.js'
+import {
+  getCustomerNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  registerFcmToken,
+  removeFcmToken,
+} from '../controllers/notificationController.js'
 import { customerOnly, protect } from '../middlewares/authMiddleware.js'
 
 const router = Router()
@@ -43,5 +50,11 @@ router.put('/addresses/:addressId/default', protect, customerOnly, setDefaultCus
 
 router.post('/wishlist', protect, customerOnly, addCustomerWishlist)
 router.delete('/wishlist/:productId', protect, customerOnly, removeCustomerWishlist)
+
+router.get('/notifications', protect, customerOnly, getCustomerNotifications)
+router.post('/notifications/token', protect, customerOnly, registerFcmToken)
+router.delete('/notifications/token', protect, customerOnly, removeFcmToken)
+router.patch('/notifications/read-all', protect, customerOnly, markAllNotificationsRead)
+router.patch('/notifications/:id/read', protect, customerOnly, markNotificationRead)
 
 export default router

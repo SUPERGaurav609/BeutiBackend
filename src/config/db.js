@@ -6,9 +6,12 @@ export async function connectDB() {
     try {
       const conn = await mongoose.connect(env.MONGO_URI, {
         maxPoolSize: 10,
-        serverSelectionTimeoutMS: 30000,
-        connectTimeoutMS: 30000,
-        socketTimeoutMS: 60000,
+        minPoolSize: 2,
+        maxIdleTimeMS: 45000,
+        heartbeatFrequencyMS: 10000,
+        serverSelectionTimeoutMS: 15000,
+        connectTimeoutMS: 15000,
+        socketTimeoutMS: 45000,
         readPreference: 'secondaryPreferred',
         retryReads: true,
         retryWrites: true,

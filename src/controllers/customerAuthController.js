@@ -10,6 +10,7 @@ import { sendSuccess } from '../utils/apiResponse.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { invalidateStoreCache } from '../utils/storeCache.js'
 import { validateCouponCode } from '../utils/couponHelper.js'
+import { notifyUser } from '../utils/notificationService.js'
 import { signAuthToken } from '../utils/token.js'
 
 function createHttpError(message, statusCode) {
@@ -255,7 +256,7 @@ export const getCustomerProfile = asyncHandler(async (req, res) => {
 })
 
 export const updateCustomerProfile = asyncHandler(async (req, res) => {
-  const { name, email, phone, skinType } = req.body
+  const { name, email, phone, skinType, address } = req.body
 
   if (!name?.trim() || !email?.trim()) {
     throw createHttpError('Name and email are required', 400)
@@ -273,16 +274,38 @@ export const updateCustomerProfile = asyncHandler(async (req, res) => {
     }
   }
 
+  const updateOps = {
+    $set: {
+      name: name.trim(),
+      email: normalizedEmail,
+      phone: (phone ?? '').trim(),
+      ...(skinType ? { skinType: String(skinType).trim() } : {}),
+    },
+  }
+
+  if (
+    address &&
+    typeof address === 'object' &&
+    String(address.line1 || '').trim() &&
+    String(address.city || '').trim()
+  ) {
+    updateOps.$push = {
+      addresses: {
+        label: String(address.label || 'Home').trim(),
+        name: String(address.name || name).trim(),
+        phone: String(address.phone || phone || '').trim(),
+        line1: String(address.line1).trim(),
+        city: String(address.city).trim(),
+        state: String(address.state || 'Uttar Pradesh').trim(),
+        pincode: String(address.pincode || '226001').trim(),
+        isDefault: address.isDefault !== false,
+      },
+    }
+  }
+
   const updated = await User.findByIdAndUpdate(
     req.user._id,
-    {
-      $set: {
-        name: name.trim(),
-        email: normalizedEmail,
-        phone: (phone ?? '').trim(),
-        ...(skinType ? { skinType: String(skinType).trim() } : {}),
-      },
-    },
+    updateOps,
     { new: true, runValidators: true }
   ).select('_id name email phone avatar skinType rewardPoints addresses wishlist role isActive lastLoginAt createdAt')
 
@@ -488,6 +511,14 @@ export const requestCustomerOrderAction = asyncHandler(async (req, res) => {
     ])
 
     invalidateStoreCache()
+
+    notifyUser({
+      userId: req.user._id,
+      title: `Order ${order.orderNumber} Cancelled`,
+      body: `Your order of ₹${Number(order.amount || 0)} has been cancelled.`,
+      type: 'order',
+      data: { orderNumber: order.orderNumber, status: 'Cancelled' },
+    }).catch(() => {})
 
     return sendSuccess(res, {
       statusCode: 200,
@@ -1062,6 +1093,14 @@ export const placeCustomerOrder = asyncHandler(async (req, res) => {
     }),
     addressPushPromise,
   ])
+
+  notifyUser({
+    userId: customer._id,
+    title: `Order Confirmed • ${order.orderNumber}`,
+    body: `Thank you! Your order of ₹${totalAmount} (${paymentMethod}) has been placed.`,
+    type: 'order',
+    data: { orderNumber: order.orderNumber, status: order.status },
+  }).catch(() => {})
 
   return sendSuccess(res, {
     statusCode: 201,
