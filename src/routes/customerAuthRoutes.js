@@ -23,6 +23,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   registerFcmToken,
+  registerWebPushSubscription,
   removeFcmToken,
 } from '../controllers/notificationController.js'
 import { customerOnly, protect } from '../middlewares/authMiddleware.js'
@@ -54,6 +55,7 @@ router.delete('/wishlist/:productId', protect, customerOnly, removeCustomerWishl
 router.get('/notifications', protect, customerOnly, getCustomerNotifications)
 router.post('/notifications/token', protect, customerOnly, registerFcmToken)
 router.delete('/notifications/token', protect, customerOnly, removeFcmToken)
+router.post('/notifications/webpush/subscribe', protect, customerOnly, registerWebPushSubscription)
 router.patch('/notifications/read-all', protect, customerOnly, markAllNotificationsRead)
 router.patch('/notifications/:id/read', protect, customerOnly, markNotificationRead)
 

@@ -1,6 +1,88 @@
+import * as webpush from 'web-push'
+import { env } from '../config/env.js'
 import { getFirebaseMessaging } from '../config/firebase.js'
 import Notification from '../models/Notification.js'
 import User from '../models/User.js'
+
+let vapidConfigured = false
+function ensureWebPushConfigured() {
+  if (vapidConfigured) return true
+  if (!env.WEB_PUSH_PUBLIC_KEY || !env.WEB_PUSH_PRIVATE_KEY) return false
+  try {
+    webpush.setVapidDetails(
+      env.WEB_PUSH_SUBJECT || 'mailto:support@outlinebelle.com',
+      env.WEB_PUSH_PUBLIC_KEY,
+      env.WEB_PUSH_PRIVATE_KEY
+    )
+    vapidConfigured = true
+    return true
+  } catch (err) {
+    console.error('[WebPush] Failed to set VAPID details:', err.message)
+    return false
+  }
+}
+
+async function sendWebPushToSubscriptions(
+  subscriptions,
+  { title, body, type = 'system', imageUrl = '', data = {} }
+) {
+  if (!ensureWebPushConfigured() || !Array.isArray(subscriptions) || subscriptions.length === 0) {
+    return { totalTokens: 0, successCount: 0, failureCount: 0 }
+  }
+
+  const seenEndpoints = new Set()
+  const uniqueSubs = subscriptions.filter((s) => {
+    if (!s?.endpoint || !s?.keys?.p256dh || !s?.keys?.auth) return false
+    if (seenEndpoints.has(s.endpoint)) return false
+    seenEndpoints.add(s.endpoint)
+    return true
+  })
+
+  if (uniqueSubs.length === 0) {
+    return { totalTokens: 0, successCount: 0, failureCount: 0 }
+  }
+
+  const remoteImageUrl = /^https?:\/\//i.test(String(imageUrl || '').trim())
+    ? String(imageUrl).trim()
+    : ''
+  const payload = JSON.stringify({
+    title,
+    body,
+    type,
+    imageUrl: remoteImageUrl,
+    data,
+  })
+
+  let successCount = 0
+  let failureCount = 0
+  const expiredEndpoints = []
+
+  await Promise.all(
+    uniqueSubs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: sub.keys },
+          payload
+        )
+        successCount += 1
+      } catch (err) {
+        failureCount += 1
+        if (err?.statusCode === 404 || err?.statusCode === 410) {
+          expiredEndpoints.push(sub.endpoint)
+        }
+      }
+    })
+  )
+
+  if (expiredEndpoints.length > 0) {
+    await User.updateMany(
+      { 'webPushSubscriptions.endpoint': { $in: expiredEndpoints } },
+      { $pull: { webPushSubscriptions: { endpoint: { $in: expiredEndpoints } } } }
+    ).catch(() => {})
+  }
+
+  return { totalTokens: uniqueSubs.length, successCount, failureCount }
+}
 
 const INVALID_TOKEN_CODES = new Set([
   'messaging/registration-token-not-registered',
@@ -67,6 +149,21 @@ async function sendMulticastTokens(
           },
           ...(remoteImageUrl ? { fcmOptions: { imageUrl: remoteImageUrl } } : {}),
         },
+        webpush: {
+          headers: {
+            Urgency: 'high',
+          },
+          notification: {
+            title,
+            body,
+            icon: '/images/logo.png',
+            badge: '/images/logo.png',
+            ...(remoteImageUrl ? { image: remoteImageUrl } : {}),
+          },
+          fcmOptions: {
+            link: 'https://beuti-website.vercel.app',
+          },
+        },
       })
 
       successCount += response.successCount
@@ -107,16 +204,22 @@ export async function notifyUser({
 }) {
   if (!userId) return null
 
-  const user = await User.findById(userId).select('fcmTokens').lean()
+  const user = await User.findById(userId)
+    .select('fcmTokens webPushSubscriptions')
+    .lean()
   const tokens = (user?.fcmTokens || []).map((t) => t.token).filter(Boolean)
+  const webSubs = user?.webPushSubscriptions || []
 
-  const fcmStats = await sendMulticastTokens(tokens, {
-    title,
-    body,
-    type,
-    imageUrl,
-    data,
-  })
+  const [fcmRes, webRes] = await Promise.all([
+    sendMulticastTokens(tokens, { title, body, type, imageUrl, data }),
+    sendWebPushToSubscriptions(webSubs, { title, body, type, imageUrl, data }),
+  ])
+
+  const fcmStats = {
+    totalTokens: fcmRes.totalTokens + webRes.totalTokens,
+    successCount: fcmRes.successCount + webRes.successCount,
+    failureCount: fcmRes.failureCount + webRes.failureCount,
+  }
 
   const notification = await Notification.create({
     user: userId,
@@ -147,19 +250,27 @@ export async function notifyAllCustomers({
   const users = await User.find({
     role: 'customer',
     isActive: true,
-    'fcmTokens.0': { $exists: true },
+    $or: [
+      { 'fcmTokens.0': { $exists: true } },
+      { 'webPushSubscriptions.0': { $exists: true } },
+    ],
   })
-    .select('fcmTokens')
+    .select('fcmTokens webPushSubscriptions')
     .lean()
 
   const tokens = users.flatMap((u) => (u.fcmTokens || []).map((t) => t.token)).filter(Boolean)
-  const fcmStats = await sendMulticastTokens(tokens, {
-    title,
-    body,
-    type,
-    imageUrl,
-    data,
-  })
+  const webSubs = users.flatMap((u) => u.webPushSubscriptions || [])
+
+  const [fcmRes, webRes] = await Promise.all([
+    sendMulticastTokens(tokens, { title, body, type, imageUrl, data }),
+    sendWebPushToSubscriptions(webSubs, { title, body, type, imageUrl, data }),
+  ])
+
+  const fcmStats = {
+    totalTokens: fcmRes.totalTokens + webRes.totalTokens,
+    successCount: fcmRes.successCount + webRes.successCount,
+    failureCount: fcmRes.failureCount + webRes.failureCount,
+  }
 
   const notification = await Notification.create({
     user: null,

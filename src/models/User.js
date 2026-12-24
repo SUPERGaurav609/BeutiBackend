@@ -107,6 +107,19 @@ const userSchema = new mongoose.Schema(
       ],
       default: [],
     },
+    webPushSubscriptions: {
+      type: [
+        {
+          endpoint: { type: String, required: true, trim: true },
+          keys: {
+            p256dh: { type: String, required: true },
+            auth: { type: String, required: true },
+          },
+          updatedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
     passwordChangedAt: {
       type: Date,
       default: null,

@@ -31,4 +31,7 @@ export const env = {
   FIREBASE_PROJECT_ID: (process.env.FIREBASE_PROJECT_ID || '').trim(),
   FIREBASE_CLIENT_EMAIL: (process.env.FIREBASE_CLIENT_EMAIL || '').trim(),
   FIREBASE_PRIVATE_KEY: (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
+  WEB_PUSH_SUBJECT: (process.env.WEB_PUSH_SUBJECT || 'mailto:support@outlinebelle.com').trim(),
+  WEB_PUSH_PUBLIC_KEY: (process.env.WEB_PUSH_PUBLIC_KEY || '').trim(),
+  WEB_PUSH_PRIVATE_KEY: (process.env.WEB_PUSH_PRIVATE_KEY || '').trim(),
 }

@@ -61,6 +61,43 @@ export const removeFcmToken = asyncHandler(async (req, res) => {
   })
 })
 
+export const registerWebPushSubscription = asyncHandler(async (req, res) => {
+  const endpoint = String(req.body?.endpoint || '').trim()
+  const p256dh = String(req.body?.keys?.p256dh || '').trim()
+  const auth = String(req.body?.keys?.auth || '').trim()
+
+  if (!endpoint || !p256dh || !auth) {
+    throw createHttpError('Valid Web Push subscription is required', 400)
+  }
+
+  await User.updateMany(
+    { _id: { $ne: req.user._id }, 'webPushSubscriptions.endpoint': endpoint },
+    { $pull: { webPushSubscriptions: { endpoint } } }
+  )
+
+  await User.updateOne(
+    { _id: req.user._id },
+    { $pull: { webPushSubscriptions: { endpoint } } }
+  )
+
+  await User.updateOne(
+    { _id: req.user._id },
+    {
+      $push: {
+        webPushSubscriptions: {
+          $each: [{ endpoint, keys: { p256dh, auth }, updatedAt: new Date() }],
+          $slice: -5,
+        },
+      },
+    }
+  )
+
+  return sendSuccess(res, {
+    message: 'Web Push subscription registered successfully',
+    data: { registered: true },
+  })
+})
+
 export const getCustomerNotifications = asyncHandler(async (req, res) => {
   const userId = req.user._id
   const docs = await Notification.find({
@@ -233,7 +270,10 @@ export const getAdminNotifications = asyncHandler(async (req, res) => {
     User.countDocuments({
       role: 'customer',
       isActive: true,
-      'fcmTokens.0': { $exists: true },
+      $or: [
+        { 'fcmTokens.0': { $exists: true } },
+        { 'webPushSubscriptions.0': { $exists: true } },
+      ],
     }),
   ])
 
