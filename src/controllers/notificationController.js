@@ -213,6 +213,8 @@ export const sendAdminNotification = asyncHandler(async (req, res) => {
     }
   }
 
+  const publicBaseUrl = `${req.protocol}://${req.get('host')}`
+
   let notification
   if (targetType === 'user') {
     if (!userId) {
@@ -228,6 +230,7 @@ export const sendAdminNotification = asyncHandler(async (req, res) => {
       body,
       type,
       imageUrl,
+      publicBaseUrl,
       data: parsedData,
       sentByAdmin: true,
     })
@@ -237,6 +240,7 @@ export const sendAdminNotification = asyncHandler(async (req, res) => {
       body,
       type,
       imageUrl,
+      publicBaseUrl,
       data: parsedData,
       sentByAdmin: true,
     })
@@ -258,6 +262,28 @@ export const deleteAdminNotification = asyncHandler(async (req, res) => {
     message: 'Notification deleted successfully',
     data: { id: req.params.id },
   })
+})
+
+export const getNotificationBanner = asyncHandler(async (req, res) => {
+  const doc = await Notification.findById(req.params.id)
+    .select('imageUrl')
+    .lean()
+  const raw = String(doc?.imageUrl || '').trim()
+  if (!raw) {
+    throw createHttpError('Banner image not found', 404)
+  }
+  if (/^https?:\/\//i.test(raw)) {
+    return res.redirect(raw)
+  }
+  const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/)
+  if (!match) {
+    throw createHttpError('Invalid banner image format', 400)
+  }
+  const mime = match[1]
+  const buffer = Buffer.from(match[2], 'base64')
+  res.setHeader('Content-Type', mime)
+  res.setHeader('Cache-Control', 'public, max-age=86400')
+  return res.send(buffer)
 })
 
 export const getAdminNotifications = asyncHandler(async (req, res) => {

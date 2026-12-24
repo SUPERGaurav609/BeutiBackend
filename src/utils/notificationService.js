@@ -190,6 +190,17 @@ async function sendMulticastTokens(
   return { totalTokens: uniqueTokens.length, successCount, failureCount }
 }
 
+function resolvePublicBannerUrl(imageUrl, notificationId, publicBaseUrl) {
+  const trimmed = String(imageUrl || '').trim()
+  if (!trimmed) return ''
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (trimmed.startsWith('data:image/') && notificationId && publicBaseUrl) {
+    const base = String(publicBaseUrl).replace(/\/+$/, '')
+    return `${base}/api/store/notifications/${notificationId}/banner`
+  }
+  return ''
+}
+
 /**
  * Persist an in-app notification for a single customer and send a live FCM push.
  */
@@ -199,27 +210,11 @@ export async function notifyUser({
   body,
   type = 'order',
   imageUrl = '',
+  publicBaseUrl = '',
   data = {},
   sentByAdmin = false,
 }) {
   if (!userId) return null
-
-  const user = await User.findById(userId)
-    .select('fcmTokens webPushSubscriptions')
-    .lean()
-  const tokens = (user?.fcmTokens || []).map((t) => t.token).filter(Boolean)
-  const webSubs = user?.webPushSubscriptions || []
-
-  const [fcmRes, webRes] = await Promise.all([
-    sendMulticastTokens(tokens, { title, body, type, imageUrl, data }),
-    sendWebPushToSubscriptions(webSubs, { title, body, type, imageUrl, data }),
-  ])
-
-  const fcmStats = {
-    totalTokens: fcmRes.totalTokens + webRes.totalTokens,
-    successCount: fcmRes.successCount + webRes.successCount,
-    failureCount: fcmRes.failureCount + webRes.failureCount,
-  }
 
   const notification = await Notification.create({
     user: userId,
@@ -230,8 +225,45 @@ export async function notifyUser({
     imageUrl: String(imageUrl || '').trim(),
     data,
     sentByAdmin,
-    fcmStats,
   })
+
+  const resolvedBannerUrl = resolvePublicBannerUrl(
+    imageUrl,
+    notification._id,
+    publicBaseUrl
+  )
+
+  const user = await User.findById(userId)
+    .select('fcmTokens webPushSubscriptions')
+    .lean()
+  const tokens = (user?.fcmTokens || []).map((t) => t.token).filter(Boolean)
+  const webSubs = user?.webPushSubscriptions || []
+
+  const [fcmRes, webRes] = await Promise.all([
+    sendMulticastTokens(tokens, {
+      title,
+      body,
+      type,
+      imageUrl: resolvedBannerUrl,
+      data,
+    }),
+    sendWebPushToSubscriptions(webSubs, {
+      title,
+      body,
+      type,
+      imageUrl: resolvedBannerUrl,
+      data,
+    }),
+  ])
+
+  const fcmStats = {
+    totalTokens: fcmRes.totalTokens + webRes.totalTokens,
+    successCount: fcmRes.successCount + webRes.successCount,
+    failureCount: fcmRes.failureCount + webRes.failureCount,
+  }
+
+  notification.fcmStats = fcmStats
+  await notification.save().catch(() => {})
 
   return notification
 }
@@ -244,9 +276,27 @@ export async function notifyAllCustomers({
   body,
   type = 'offer',
   imageUrl = '',
+  publicBaseUrl = '',
   data = {},
   sentByAdmin = true,
 }) {
+  const notification = await Notification.create({
+    user: null,
+    targetType: 'all',
+    title,
+    body,
+    type,
+    imageUrl: String(imageUrl || '').trim(),
+    data,
+    sentByAdmin,
+  })
+
+  const resolvedBannerUrl = resolvePublicBannerUrl(
+    imageUrl,
+    notification._id,
+    publicBaseUrl
+  )
+
   const users = await User.find({
     role: 'customer',
     isActive: true,
@@ -262,8 +312,20 @@ export async function notifyAllCustomers({
   const webSubs = users.flatMap((u) => u.webPushSubscriptions || [])
 
   const [fcmRes, webRes] = await Promise.all([
-    sendMulticastTokens(tokens, { title, body, type, imageUrl, data }),
-    sendWebPushToSubscriptions(webSubs, { title, body, type, imageUrl, data }),
+    sendMulticastTokens(tokens, {
+      title,
+      body,
+      type,
+      imageUrl: resolvedBannerUrl,
+      data,
+    }),
+    sendWebPushToSubscriptions(webSubs, {
+      title,
+      body,
+      type,
+      imageUrl: resolvedBannerUrl,
+      data,
+    }),
   ])
 
   const fcmStats = {
@@ -272,17 +334,8 @@ export async function notifyAllCustomers({
     failureCount: fcmRes.failureCount + webRes.failureCount,
   }
 
-  const notification = await Notification.create({
-    user: null,
-    targetType: 'all',
-    title,
-    body,
-    type,
-    imageUrl: String(imageUrl || '').trim(),
-    data,
-    sentByAdmin,
-    fcmStats,
-  })
+  notification.fcmStats = fcmStats
+  await notification.save().catch(() => {})
 
   return notification
 }
