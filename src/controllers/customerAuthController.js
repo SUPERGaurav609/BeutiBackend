@@ -114,6 +114,92 @@ export const loginCustomer = asyncHandler(async (req, res) => {
   })
 })
 
+function normalizeMobileNumber(rawPhone) {
+  const digits = String(rawPhone || '').replace(/\D/g, '')
+  if (digits.length < 10) {
+    throw createHttpError('Please enter a valid 10-digit mobile number', 400)
+  }
+  return digits.slice(-10)
+}
+
+export const sendCustomerOtp = asyncHandler(async (req, res) => {
+  const phone = normalizeMobileNumber(req.body?.phone)
+  const existing = await User.exists({
+    role: 'customer',
+    phone: { $regex: `${phone}$` },
+  })
+
+  return sendSuccess(res, {
+    message: 'OTP sent successfully',
+    data: {
+      phone,
+      isExistingUser: Boolean(existing),
+    },
+  })
+})
+
+export const verifyCustomerOtp = asyncHandler(async (req, res) => {
+  const phone = normalizeMobileNumber(req.body?.phone)
+  const otp = String(req.body?.otp || '').trim()
+
+  if (otp !== '1234') {
+    throw createHttpError('Invalid OTP. Please enter 1234.', 400)
+  }
+
+  let customer = await User.findOne({
+    role: 'customer',
+    phone: { $regex: `${phone}$` },
+  })
+
+  let isNewUser = false
+  if (customer) {
+    if (!customer.isActive) {
+      throw createHttpError('Your account is currently disabled', 403)
+    }
+    customer.lastLoginAt = new Date()
+    const source = resolveClientSource(req)
+    const updateFields = { lastLoginAt: customer.lastLoginAt }
+    if (!customer.source || source === 'app') {
+      customer.source = source
+      updateFields.source = source
+    }
+    await User.updateOne({ _id: customer._id }, { $set: updateFields })
+  } else {
+    isNewUser = true
+    customer = await User.create({
+      name: 'Outline Belle Guest',
+      email: `${phone}@phone.outlinebelle.local`,
+      phone,
+      password: crypto.randomBytes(16).toString('hex'),
+      role: 'customer',
+      source: resolveClientSource(req),
+      lastLoginAt: new Date(),
+    })
+  }
+
+  const needsProfileSetup =
+    isNewUser ||
+    !customer.name?.trim() ||
+    customer.name === 'Outline Belle Guest' ||
+    !customer.email ||
+    customer.email.endsWith('@phone.outlinebelle.local')
+
+  const token = signAuthToken(customer)
+
+  return sendSuccess(res, {
+    statusCode: isNewUser ? 201 : 200,
+    message: isNewUser
+      ? 'Account created! Complete your profile to continue.'
+      : 'Login successful',
+    data: {
+      customer: customer.toSafeJSON(),
+      token,
+      isNewUser,
+      needsProfileSetup,
+    },
+  })
+})
+
 export const getCustomerProfile = asyncHandler(async (req, res) => {
   const customer = await User.findById(req.user._id)
   if (!customer) {

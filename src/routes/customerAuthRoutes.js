@@ -12,9 +12,11 @@ import {
   registerCustomer,
   removeCustomerWishlist,
   requestCustomerOrderAction,
+  sendCustomerOtp,
   setDefaultCustomerAddress,
   updateCustomerAddress,
   updateCustomerProfile,
+  verifyCustomerOtp,
 } from '../controllers/customerAuthController.js'
 import { customerOnly, protect } from '../middlewares/authMiddleware.js'
 
@@ -22,6 +24,8 @@ const router = Router()
 
 router.post('/register', registerCustomer)
 router.post('/login', loginCustomer)
+router.post('/otp/send', sendCustomerOtp)
+router.post('/otp/verify', verifyCustomerOtp)
 
 router.get('/profile', protect, customerOnly, getCustomerProfile)
 router.put('/profile', protect, customerOnly, updateCustomerProfile)
