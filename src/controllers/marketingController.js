@@ -4,6 +4,7 @@ import { sendSuccess } from '../utils/apiResponse.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { validateCouponCode } from '../utils/couponHelper.js'
 import { createHttpError } from '../utils/httpError.js'
+import { notifyAllCustomers } from '../utils/notificationService.js'
 import { getCachedStoreData, invalidateStoreCache, setCachedStoreData } from '../utils/storeCache.js'
 
 /* ─── Offers ──────────────────────────────────────────────────────────────── */
@@ -38,6 +39,15 @@ export const createOffer = asyncHandler(async (req, res) => {
     status,
   })
   invalidateStoreCache()
+  if (offer.status === 'Active') {
+    notifyAllCustomers({
+      title: `✨ ${offer.title}`,
+      body: `${offer.discount} • Valid till ${offer.validTill}. Tap to explore luxury beauty deals!`,
+      type: 'offer',
+      data: { offerId: String(offer._id) },
+      sentByAdmin: false,
+    }).catch(() => {})
+  }
   return sendSuccess(res, { statusCode: 201, message: 'Offer created', data: offer })
 })
 
@@ -80,6 +90,15 @@ export const createCoupon = asyncHandler(async (req, res) => {
     usageLimit: Number(usageLimit) || 250,
     status,
   })
+  if (coupon.status === 'Active') {
+    notifyAllCustomers({
+      title: `🎟️ New Coupon Code: ${coupon.code}`,
+      body: `Enjoy ${coupon.discount} on your next Outline Belle order using code ${coupon.code}!`,
+      type: 'promo',
+      data: { couponCode: coupon.code },
+      sentByAdmin: false,
+    }).catch(() => {})
+  }
   return sendSuccess(res, { statusCode: 201, message: 'Coupon created', data: coupon })
 })
 

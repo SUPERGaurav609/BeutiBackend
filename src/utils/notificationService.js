@@ -17,7 +17,10 @@ function stringifyData(data = {}) {
   return result
 }
 
-async function sendMulticastTokens(tokens, { title, body, type = 'system', data = {} }) {
+async function sendMulticastTokens(
+  tokens,
+  { title, body, type = 'system', imageUrl = '', data = {} }
+) {
   const messaging = getFirebaseMessaging()
   const uniqueTokens = [...new Set(tokens.filter(Boolean))]
   if (!messaging || uniqueTokens.length === 0) {
@@ -27,28 +30,42 @@ async function sendMulticastTokens(tokens, { title, body, type = 'system', data 
   let successCount = 0
   let failureCount = 0
   const invalidTokens = []
-  const payloadData = stringifyData({ ...data, type })
+  const remoteImageUrl = /^https?:\/\//i.test(String(imageUrl || '').trim())
+    ? String(imageUrl).trim()
+    : undefined
+  const payloadData = stringifyData({
+    ...data,
+    type,
+    ...(remoteImageUrl ? { imageUrl: remoteImageUrl } : {}),
+  })
 
   for (let i = 0; i < uniqueTokens.length; i += 500) {
     const batch = uniqueTokens.slice(i, i + 500)
     try {
       const response = await messaging.sendEachForMulticast({
         tokens: batch,
-        notification: { title, body },
+        notification: {
+          title,
+          body,
+          ...(remoteImageUrl ? { imageUrl: remoteImageUrl } : {}),
+        },
         data: payloadData,
         android: {
           priority: 'high',
           notification: {
             channelId: 'outline_belle_high_importance',
             sound: 'default',
+            ...(remoteImageUrl ? { imageUrl: remoteImageUrl } : {}),
           },
         },
         apns: {
           payload: {
             aps: {
               sound: 'default',
+              ...(remoteImageUrl ? { 'mutable-content': 1 } : {}),
             },
           },
+          ...(remoteImageUrl ? { fcmOptions: { imageUrl: remoteImageUrl } } : {}),
         },
       })
 
@@ -84,6 +101,7 @@ export async function notifyUser({
   title,
   body,
   type = 'order',
+  imageUrl = '',
   data = {},
   sentByAdmin = false,
 }) {
@@ -92,7 +110,13 @@ export async function notifyUser({
   const user = await User.findById(userId).select('fcmTokens').lean()
   const tokens = (user?.fcmTokens || []).map((t) => t.token).filter(Boolean)
 
-  const fcmStats = await sendMulticastTokens(tokens, { title, body, type, data })
+  const fcmStats = await sendMulticastTokens(tokens, {
+    title,
+    body,
+    type,
+    imageUrl,
+    data,
+  })
 
   const notification = await Notification.create({
     user: userId,
@@ -100,6 +124,7 @@ export async function notifyUser({
     title,
     body,
     type,
+    imageUrl: String(imageUrl || '').trim(),
     data,
     sentByAdmin,
     fcmStats,
@@ -115,6 +140,7 @@ export async function notifyAllCustomers({
   title,
   body,
   type = 'offer',
+  imageUrl = '',
   data = {},
   sentByAdmin = true,
 }) {
@@ -127,7 +153,13 @@ export async function notifyAllCustomers({
     .lean()
 
   const tokens = users.flatMap((u) => (u.fcmTokens || []).map((t) => t.token)).filter(Boolean)
-  const fcmStats = await sendMulticastTokens(tokens, { title, body, type, data })
+  const fcmStats = await sendMulticastTokens(tokens, {
+    title,
+    body,
+    type,
+    imageUrl,
+    data,
+  })
 
   const notification = await Notification.create({
     user: null,
@@ -135,6 +167,7 @@ export async function notifyAllCustomers({
     title,
     body,
     type,
+    imageUrl: String(imageUrl || '').trim(),
     data,
     sentByAdmin,
     fcmStats,

@@ -32,6 +32,10 @@ const notificationSchema = new mongoose.Schema(
       default: 'system',
       index: true,
     },
+    imageUrl: {
+      type: String,
+      default: '',
+    },
     data: {
       type: mongoose.Schema.Types.Mixed,
       default: {},

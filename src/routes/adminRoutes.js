@@ -37,6 +37,7 @@ import {
   updateRefundStatus,
 } from '../controllers/operationsController.js'
 import {
+  deleteAdminNotification,
   getAdminNotifications,
   sendAdminNotification,
 } from '../controllers/notificationController.js'
@@ -93,6 +94,7 @@ router.get('/refunds', getRefunds)
 router.patch('/refunds/:id/status', updateRefundStatus)
 
 router.get('/notifications', getAdminNotifications)
-router.post('/notifications/send', sendAdminNotification)
+router.post('/notifications/send', uploadCategoryImage, sendAdminNotification)
+router.delete('/notifications/:id', deleteAdminNotification)
 
 export default router

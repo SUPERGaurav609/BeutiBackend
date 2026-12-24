@@ -174,10 +174,48 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
   invalidateStoreCache()
 
   if (status && existingOrder.customer) {
+    const trackingSuffix = existingOrder.trackingId
+      ? ` Tracking ID: ${existingOrder.trackingId}${existingOrder.courier ? ` (${existingOrder.courier})` : ''}.`
+      : ''
+    const statusMessages = {
+      Pending: {
+        title: `Order Received • ${existingOrder.orderNumber}`,
+        body: `We've received your order of ₹${Number(existingOrder.amount || 0)} and will begin preparing it shortly.`,
+      },
+      Processing: {
+        title: `Preparing Your Ritual • ${existingOrder.orderNumber}`,
+        body: `Your Outline Belle order is currently being processed with care.`,
+      },
+      Packed: {
+        title: `Order Packed • ${existingOrder.orderNumber}`,
+        body: `Great news! Your beauty essentials are packed and ready for dispatch.${trackingSuffix}`,
+      },
+      Shipped: {
+        title: `Order Shipped • ${existingOrder.orderNumber}`,
+        body: `Your order is on the way!${trackingSuffix}`,
+      },
+      'Out for Delivery': {
+        title: `Out for Delivery • ${existingOrder.orderNumber}`,
+        body: `Your Outline Belle order is out for delivery today. Keep your phone handy!${trackingSuffix}`,
+      },
+      Delivered: {
+        title: `Order Delivered • ${existingOrder.orderNumber}`,
+        body: `Your Outline Belle order has been delivered. Thank you for shopping with us!`,
+      },
+      Cancelled: {
+        title: `Order Cancelled • ${existingOrder.orderNumber}`,
+        body: `Your order of ₹${Number(existingOrder.amount || 0)} has been cancelled.`,
+      },
+    }
+    const copy = statusMessages[status] || {
+      title: `Order Update • ${existingOrder.orderNumber}`,
+      body: `Your order status is now "${status}".${trackingSuffix}`,
+    }
+
     notifyUser({
       userId: existingOrder.customer,
-      title: `Order ${existingOrder.orderNumber} • ${status}`,
-      body: `Your order status is now "${status}".${existingOrder.trackingId ? ` Tracking: ${existingOrder.trackingId}` : ''}`,
+      title: copy.title,
+      body: copy.body,
       type: 'order',
       data: { orderNumber: existingOrder.orderNumber, status },
     }).catch(() => {})

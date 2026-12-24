@@ -1,3 +1,4 @@
+import { fileToBase64DataUrl } from '../middlewares/uploadMiddleware.js'
 import Notification from '../models/Notification.js'
 import User from '../models/User.js'
 import { sendSuccess } from '../utils/apiResponse.js'
@@ -81,6 +82,7 @@ export const getCustomerNotifications = asyncHandler(async (req, res) => {
       title: doc.title,
       body: doc.body,
       type: doc.type || 'system',
+      imageUrl: doc.imageUrl || '',
       data: doc.data || {},
       isRead,
       createdAt: doc.createdAt,
@@ -154,9 +156,24 @@ export const sendAdminNotification = asyncHandler(async (req, res) => {
   const type = ['order', 'offer', 'promo', 'system'].includes(typeRaw) ? typeRaw : 'offer'
   const targetType = req.body?.targetType === 'user' ? 'user' : 'all'
   const userId = req.body?.userId ? String(req.body.userId).trim() : null
+  const uploadedImage = req.file ? fileToBase64DataUrl(req.file) : ''
+  const imageUrl = uploadedImage || String(req.body?.imageUrl || '').trim()
 
   if (!title || !body) {
     throw createHttpError('Notification title and message body are required', 400)
+  }
+
+  let parsedData = {}
+  if (req.body?.data) {
+    if (typeof req.body.data === 'string') {
+      try {
+        parsedData = JSON.parse(req.body.data)
+      } catch {
+        parsedData = {}
+      }
+    } else if (typeof req.body.data === 'object') {
+      parsedData = req.body.data
+    }
   }
 
   let notification
@@ -173,7 +190,8 @@ export const sendAdminNotification = asyncHandler(async (req, res) => {
       title,
       body,
       type,
-      data: req.body?.data || {},
+      imageUrl,
+      data: parsedData,
       sentByAdmin: true,
     })
   } else {
@@ -181,7 +199,8 @@ export const sendAdminNotification = asyncHandler(async (req, res) => {
       title,
       body,
       type,
-      data: req.body?.data || {},
+      imageUrl,
+      data: parsedData,
       sentByAdmin: true,
     })
   }
@@ -190,6 +209,17 @@ export const sendAdminNotification = asyncHandler(async (req, res) => {
     statusCode: 201,
     message: 'Notification sent successfully',
     data: { notification },
+  })
+})
+
+export const deleteAdminNotification = asyncHandler(async (req, res) => {
+  const deleted = await Notification.findByIdAndDelete(req.params.id).lean()
+  if (!deleted) {
+    throw createHttpError('Notification not found', 404)
+  }
+  return sendSuccess(res, {
+    message: 'Notification deleted successfully',
+    data: { id: req.params.id },
   })
 })
 
