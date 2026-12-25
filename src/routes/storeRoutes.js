@@ -1,5 +1,7 @@
 import { Router } from 'express'
 import {
+  getCategoryImage,
+  getProductImage,
   getPublicCategories,
   getPublicProductById,
   getPublicProducts,
@@ -11,8 +13,11 @@ import { submitContactEnquiry, trackPublicOrder } from '../controllers/operation
 const router = Router()
 
 router.get('/categories', getPublicCategories)
+router.get('/categories/:id/image', getCategoryImage)
 router.get('/products', getPublicProducts)
 router.get('/products/:id', getPublicProductById)
+router.get('/products/:id/image', getProductImage)
+router.get('/products/:id/image/:index', getProductImage)
 router.get('/offers', getPublicOffers)
 router.get('/coupons', getPublicCoupons)
 router.post('/coupons/validate', validatePublicCoupon)

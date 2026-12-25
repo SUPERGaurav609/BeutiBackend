@@ -7,6 +7,7 @@ async function warmupStoreCache(port) {
   const base = `http://127.0.0.1:${port}/api/store`
   await Promise.all([
     fetch(`${base}/categories`).catch(() => {}),
+    fetch(`${base}/products`).catch(() => {}),
     fetch(`${base}/products?bestSeller=true`).catch(() => {}),
     fetch(`${base}/offers`).catch(() => {}),
   ])

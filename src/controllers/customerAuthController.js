@@ -392,8 +392,24 @@ export const getCustomerOrders = asyncHandler(async (req, res) => {
     })
   }
 
+  const publicBaseUrl = `${req.protocol}://${req.get('host')}`
   const enrichedOrders = orders.map((order) => ({
     ...order,
+    items: Array.isArray(order.items)
+      ? order.items.map((item) => {
+          const img = String(item.image || '')
+          if (img.startsWith('data:image/') && item.productId) {
+            return {
+              ...item,
+              image: `${publicBaseUrl}/api/store/products/${item.productId}/image/0`,
+            }
+          }
+          if (img.startsWith('/api/store/')) {
+            return { ...item, image: `${publicBaseUrl}${img}` }
+          }
+          return item
+        })
+      : [],
     refundRequest: refundByOrder[order.orderNumber] || null,
   }))
 
@@ -774,7 +790,6 @@ async function resolveCartPricing({ items = [], deliveryMethod = 'standard', cou
         shippingCharge: 1,
         status: 1,
         sku: 1,
-        images: { $slice: 1 },
       }
       if (rawId) {
         const query = mongoose.Types.ObjectId.isValid(rawId)
@@ -817,6 +832,12 @@ async function resolveCartPricing({ items = [], deliveryMethod = 'standard', cou
     subtotal += unitPrice * qty
     totalQty += qty
 
+    const rawImg = String(rawItem.image || '').trim()
+    const safeItemImage =
+      rawImg && !rawImg.startsWith('data:image/')
+        ? rawImg
+        : `/api/store/products/${product._id}/image/0`
+
     resolvedItems.push({
       productDoc: product,
       qty,
@@ -826,7 +847,7 @@ async function resolveCartPricing({ items = [], deliveryMethod = 'standard', cou
         size: rawItem.size || product.netQuantity || 'Standard',
         qty,
         price: unitPrice,
-        image: product.images?.[0] || rawItem.image || '',
+        image: safeItemImage,
       },
     })
   }

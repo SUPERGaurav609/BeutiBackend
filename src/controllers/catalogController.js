@@ -65,6 +65,58 @@ const toSlug = (text) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '')
 
+const getPublicBaseUrl = (req) => `${req.protocol}://${req.get('host')}`
+
+const resolveRelativeApiImages = (items, baseUrl, isProduct = false) =>
+  items.map((item) => {
+    if (!isProduct) {
+      const img = String(item.image || '')
+      return img.startsWith('/api/store/')
+        ? { ...item, image: `${baseUrl}${img}` }
+        : item
+    }
+    const imgs = Array.isArray(item.images)
+      ? item.images.map((img) =>
+          String(img || '').startsWith('/api/store/') ? `${baseUrl}${img}` : img
+        )
+      : []
+    return { ...item, images: imgs }
+  })
+
+function sendBase64OrRedirect(res, rawImage, notFoundMsg = 'Image not found') {
+  const raw = String(rawImage || '').trim()
+  if (!raw) {
+    throw createHttpError(notFoundMsg, 404)
+  }
+  if (/^https?:\/\//i.test(raw) || raw.startsWith('/')) {
+    return res.redirect(raw)
+  }
+  const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/)
+  if (!match) {
+    throw createHttpError('Invalid image format', 400)
+  }
+  const mime = match[1]
+  const buffer = Buffer.from(match[2], 'base64')
+  res.setHeader('Content-Type', mime)
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+  return res.send(buffer)
+}
+
+export const getCategoryImage = asyncHandler(async (req, res) => {
+  const cat = await Category.findById(req.params.id).select('image').lean()
+  if (!cat) throw createHttpError('Category not found', 404)
+  return sendBase64OrRedirect(res, cat.image, 'Category image not found')
+})
+
+export const getProductImage = asyncHandler(async (req, res) => {
+  const idx = Math.max(0, Number.parseInt(req.params.index || '0', 10) || 0)
+  const prod = await Product.findById(req.params.id, {
+    images: { $slice: [idx, 1] },
+  }).lean()
+  if (!prod) throw createHttpError('Product not found', 404)
+  return sendBase64OrRedirect(res, prod.images?.[0], 'Product image not found')
+})
+
 /* ─── Categories ──────────────────────────────────────────────────────────── */
 export const getCategories = asyncHandler(async (req, res) => {
   const cached = getCachedStoreData('admin:categories')
@@ -440,13 +492,37 @@ export const deleteProduct = asyncHandler(async (req, res) => {
 /* ─── Public Storefront APIs (Website) ────────────────────────────────────── */
 export const getPublicCategories = asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+  const baseUrl = getPublicBaseUrl(req)
   const cached = getCachedStoreData('store:categories')
   if (cached) {
-    return sendSuccess(res, { data: cached })
+    return sendSuccess(res, { data: resolveRelativeApiImages(cached, baseUrl, false) })
   }
 
   const [categories, subCategories, productCounts] = await Promise.all([
-    Category.find({ status: 'Active' }).sort({ createdAt: 1 }).allowDiskUse(true).lean(),
+    Category.aggregate([
+      { $match: { status: 'Active' } },
+      { $sort: { createdAt: 1 } },
+      {
+        $project: {
+          name: 1,
+          slug: 1,
+          status: 1,
+          description: 1,
+          createdAt: 1,
+          updatedAt: 1,
+          _isDataImage: {
+            $eq: [{ $substrCP: [{ $ifNull: ['$image', ''] }, 0, 11] }, 'data:image/'],
+          },
+          _imageRaw: {
+            $cond: [
+              { $eq: [{ $substrCP: [{ $ifNull: ['$image', ''] }, 0, 11] }, 'data:image/'] },
+              '',
+              { $ifNull: ['$image', ''] },
+            ],
+          },
+        },
+      },
+    ]),
     SubCategory.find({ status: 'Active' }).sort({ createdAt: 1 }).lean(),
     Product.aggregate([
       { $match: { status: 'Active' } },
@@ -467,18 +543,20 @@ export const getPublicCategories = asyncHandler(async (req, res) => {
     return acc
   }, {})
 
-  const data = categories.map((cat) => ({
+  const data = categories.map(({ _isDataImage, _imageRaw, ...cat }) => ({
     ...cat,
+    image: _isDataImage ? `/api/store/categories/${cat._id}/image` : _imageRaw,
     productCount: countMap[cat._id.toString()] || 0,
     subCategories: subMap[cat._id.toString()] || [],
   }))
 
   setCachedStoreData('store:categories', data)
-  return sendSuccess(res, { data })
+  return sendSuccess(res, { data: resolveRelativeApiImages(data, baseUrl, false) })
 })
 
 export const getPublicProducts = asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+  const baseUrl = getPublicBaseUrl(req)
   const categoryParam = String(req.query.category || 'all').trim().toLowerCase()
   const bestSellerParam = req.query.bestSeller === 'true' ? '1' : '0'
   const limitParam = Math.min(Math.max(Number(req.query.limit) || 0, 0), 100)
@@ -486,7 +564,7 @@ export const getPublicProducts = asyncHandler(async (req, res) => {
 
   const cached = getCachedStoreData(cacheKey)
   if (cached) {
-    return sendSuccess(res, { data: cached })
+    return sendSuccess(res, { data: resolveRelativeApiImages(cached, baseUrl, true) })
   }
 
   const filter = { status: 'Active' }
@@ -509,28 +587,73 @@ export const getPublicProducts = asyncHandler(async (req, res) => {
     filter.category = cat._id
   }
 
-  const query = Product.find(filter, { images: { $slice: 1 } })
-    .populate('category', 'name slug')
-    .sort({ createdAt: -1 })
-    .allowDiskUse(true)
+  const pipeline = [
+    { $match: filter },
+    { $sort: { createdAt: -1 } },
+    ...(limitParam > 0 ? [{ $limit: limitParam }] : []),
+    {
+      $lookup: {
+        from: 'categories',
+        localField: 'category',
+        foreignField: '_id',
+        pipeline: [{ $project: { name: 1, slug: 1 } }],
+        as: '_catDoc',
+      },
+    },
+    {
+      $addFields: {
+        category: { $ifNull: [{ $arrayElemAt: ['$_catDoc', 0] }, '$category'] },
+        _firstImg: { $ifNull: [{ $arrayElemAt: ['$images', 0] }, ''] },
+      },
+    },
+    {
+      $addFields: {
+        _firstIsData: { $eq: [{ $substrCP: ['$_firstImg', 0, 11] }, 'data:image/'] },
+        _firstNonDataImg: {
+          $cond: [
+            { $eq: [{ $substrCP: ['$_firstImg', 0, 11] }, 'data:image/'] },
+            '',
+            '$_firstImg',
+          ],
+        },
+      },
+    },
+    {
+      $project: {
+        images: 0,
+        _firstImg: 0,
+        _catDoc: 0,
+      },
+    },
+  ]
 
-  if (limitParam > 0) {
-    query.limit(limitParam)
-  }
+  const rawProducts = await Product.aggregate(pipeline)
+  const products = rawProducts.map(({ _firstIsData, _firstNonDataImg, ...prod }) => ({
+    ...prod,
+    images: _firstIsData
+      ? [`/api/store/products/${prod._id}/image/0`]
+      : _firstNonDataImg
+        ? [_firstNonDataImg]
+        : [],
+  }))
 
-  const products = await query.lean()
   setCachedStoreData(cacheKey, products)
-
-  return sendSuccess(res, { data: products })
+  return sendSuccess(res, { data: resolveRelativeApiImages(products, baseUrl, true) })
 })
 
 export const getPublicProductById = asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+  const baseUrl = getPublicBaseUrl(req)
   const { id } = req.params
   const cacheKey = `store:product:${id}`
   const cached = getCachedStoreData(cacheKey)
   if (cached) {
-    return sendSuccess(res, { data: cached })
+    return sendSuccess(res, {
+      data: {
+        product: resolveRelativeApiImages([cached.product], baseUrl, true)[0],
+        related: resolveRelativeApiImages(cached.related, baseUrl, true),
+      },
+    })
   }
 
   const isObjectId = /^[0-9a-fA-F]{24}$/.test(id)
@@ -545,21 +668,73 @@ export const getPublicProductById = asyncHandler(async (req, res) => {
     throw createHttpError('Product not found', 404)
   }
 
-  const related = await Product.find(
-    {
-      status: 'Active',
-      _id: { $ne: product._id },
-    },
-    { images: { $slice: 1 } }
-  )
-    .populate('category', 'name slug')
-    .sort({ createdAt: -1 })
-    .allowDiskUse(true)
-    .limit(4)
-    .lean()
+  const rewrittenProduct = {
+    ...product,
+    images: Array.isArray(product.images)
+      ? product.images.map((img, idx) =>
+          String(img || '').startsWith('data:image/')
+            ? `/api/store/products/${product._id}/image/${idx}`
+            : img
+        )
+      : [],
+  }
 
-  const payload = { product, related }
+  const rawRelated = await Product.aggregate([
+    { $match: { status: 'Active', _id: { $ne: product._id } } },
+    { $sort: { createdAt: -1 } },
+    { $limit: 4 },
+    {
+      $lookup: {
+        from: 'categories',
+        localField: 'category',
+        foreignField: '_id',
+        pipeline: [{ $project: { name: 1, slug: 1 } }],
+        as: '_catDoc',
+      },
+    },
+    {
+      $addFields: {
+        category: { $ifNull: [{ $arrayElemAt: ['$_catDoc', 0] }, '$category'] },
+        _firstImg: { $ifNull: [{ $arrayElemAt: ['$images', 0] }, ''] },
+      },
+    },
+    {
+      $addFields: {
+        _firstIsData: { $eq: [{ $substrCP: ['$_firstImg', 0, 11] }, 'data:image/'] },
+        _firstNonDataImg: {
+          $cond: [
+            { $eq: [{ $substrCP: ['$_firstImg', 0, 11] }, 'data:image/'] },
+            '',
+            '$_firstImg',
+          ],
+        },
+      },
+    },
+    {
+      $project: {
+        images: 0,
+        _firstImg: 0,
+        _catDoc: 0,
+      },
+    },
+  ])
+
+  const related = rawRelated.map(({ _firstIsData, _firstNonDataImg, ...prod }) => ({
+    ...prod,
+    images: _firstIsData
+      ? [`/api/store/products/${prod._id}/image/0`]
+      : _firstNonDataImg
+        ? [_firstNonDataImg]
+        : [],
+  }))
+
+  const payload = { product: rewrittenProduct, related }
   setCachedStoreData(cacheKey, payload)
 
-  return sendSuccess(res, { data: payload })
+  return sendSuccess(res, {
+    data: {
+      product: resolveRelativeApiImages([payload.product], baseUrl, true)[0],
+      related: resolveRelativeApiImages(payload.related, baseUrl, true),
+    },
+  })
 })
