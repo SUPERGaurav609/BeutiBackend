@@ -168,7 +168,7 @@ export const verifyCustomerOtp = asyncHandler(async (req, res) => {
   } else {
     isNewUser = true
     customer = await User.create({
-      name: 'Outline Belle Guest',
+      name: 'OutlineBelle Guest',
       email: `${phone}@phone.outlinebelle.local`,
       phone,
       password: crypto.randomBytes(16).toString('hex'),
@@ -182,6 +182,7 @@ export const verifyCustomerOtp = asyncHandler(async (req, res) => {
     isNewUser ||
     !customer.name?.trim() ||
     customer.name === 'Outline Belle Guest' ||
+    customer.name === 'OutlineBelle Guest' ||
     !customer.email ||
     customer.email.endsWith('@phone.outlinebelle.local')
 

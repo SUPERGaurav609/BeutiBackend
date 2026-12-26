@@ -183,8 +183,8 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
         body: `We've received your order of ₹${Number(existingOrder.amount || 0)} and will begin preparing it shortly.`,
       },
       Processing: {
-        title: `Preparing Your Ritual • ${existingOrder.orderNumber}`,
-        body: `Your Outline Belle order is currently being processed with care.`,
+        title: `Preparing Your Order • ${existingOrder.orderNumber}`,
+        body: `Your OutlineBelle order is currently being processed with care.`,
       },
       Packed: {
         title: `Order Packed • ${existingOrder.orderNumber}`,
@@ -192,15 +192,15 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
       },
       Shipped: {
         title: `Order Shipped • ${existingOrder.orderNumber}`,
-        body: `Your order is on the way!${trackingSuffix}`,
+        body: `Your order has been shipped.${trackingSuffix}`,
       },
       'Out for Delivery': {
         title: `Out for Delivery • ${existingOrder.orderNumber}`,
-        body: `Your Outline Belle order is out for delivery today. Keep your phone handy!${trackingSuffix}`,
+        body: `Your OutlineBelle order is out for delivery today. Keep your phone handy!${trackingSuffix}`,
       },
       Delivered: {
         title: `Order Delivered • ${existingOrder.orderNumber}`,
-        body: `Your Outline Belle order has been delivered. Thank you for shopping with us!`,
+        body: `Your OutlineBelle order has been delivered. Thank you for shopping with us!`,
       },
       Cancelled: {
         title: `Order Cancelled • ${existingOrder.orderNumber}`,

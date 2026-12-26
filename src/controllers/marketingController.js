@@ -93,7 +93,7 @@ export const createCoupon = asyncHandler(async (req, res) => {
   if (coupon.status === 'Active') {
     notifyAllCustomers({
       title: `🎟️ New Coupon Code: ${coupon.code}`,
-      body: `Enjoy ${coupon.discount} on your next Outline Belle order using code ${coupon.code}!`,
+      body: `Enjoy ${coupon.discount} on your next OutlineBelle order using code ${coupon.code}!`,
       type: 'promo',
       data: { couponCode: coupon.code },
       sentByAdmin: false,
